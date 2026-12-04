@@ -77,6 +77,7 @@
     let productosFiltrados = [];
     let categoriaActual = "Todas";
     let estadoFiltroActual = "todos";
+    let enviandoSilencioso = false;
 
     document.addEventListener("DOMContentLoaded", () => {
       window.addEventListener('online', actualizarEstadoRed);
@@ -206,10 +207,65 @@
       actualizarBadgePendientes();
       aplicarFiltros();
 
+      if (navigator.onLine) {
+        enviarPendientesSilencioso();
+      }
+
       setTimeout(() => {
         btnGuardar.disabled = false;
         btnGuardar.textContent = "Actualizar";
       }, 1000);
+    }
+
+    async function enviarPendientesSilencioso() {
+      if (!navigator.onLine || enviandoSilencioso) return;
+
+      const pendientesKey = obtenerClavePendientes();
+      let pendientes = JSON.parse(localStorage.getItem(pendientesKey) || "[]");
+      if (pendientes.length === 0) return;
+
+      enviandoSilencioso = true;
+      let huboSubida = false;
+
+      for (let i = 0; i < pendientes.length; i++) {
+        const item = pendientes[i];
+
+        const params = new URLSearchParams();
+        params.append("codigo", item.codigo || "");
+        params.append("relacion", item.relacion || "");
+        params.append("marca", item.marca || "");
+        params.append("precio", item.precio || "");
+        params.append("formaPago", item.formaPago || item.pago || "");
+        params.append("pago", item.formaPago || item.pago || "");
+        params.append("competidor", item.competidor || "");
+        params.append("timestamp", item.timestamp || Date.now());
+
+        try {
+          await fetch(APPS_SCRIPT_URL, {
+            method: "POST",
+            mode: "no-cors",
+            body: params
+          });
+
+          pendientes = pendientes.filter(p => p.codigo !== item.codigo);
+          localStorage.setItem(pendientesKey, JSON.stringify(pendientes));
+
+          const prod = todosLosProductos.find(p => p.codigo === item.codigo);
+          if (prod) prod.pendienteSubida = false;
+          huboSubida = true;
+        } catch (e) {
+          console.warn("Pendiente retenido en local por fallo de red:", item.codigo, e);
+          break;
+        }
+      }
+
+      if (huboSubida) {
+        localStorage.setItem(obtenerClaveCache(), JSON.stringify(todosLosProductos));
+        actualizarBadgePendientes();
+        aplicarFiltros();
+      }
+
+      enviandoSilencioso = false;
     }
 
     async function sincronizarDatosManualmente() {
