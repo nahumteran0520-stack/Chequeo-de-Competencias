@@ -71,7 +71,8 @@
   </div>
 
   <script>
-    const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyUvqE_7IpalfOp5XXo2Jdh94ETQvD9B4aGOyLWnk8chf24vSL6rnMgBcv-JzasKuAF/exec";
+    // Pega aquí la URL completa de tu nueva implementación terminada en /exec
+    const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz3EqS8O0-l45kKS2hZwkfVHV2aMMYGI2FekfHnBuQyV4S8I2qzCMfBrqu6BqPX_g3E8A/exec";
 
     let todosLosProductos = [];
     let productosFiltrados = [];
@@ -112,7 +113,6 @@
       const competidor = document.getElementById("competidorSelect").value;
       const cacheKey = obtenerClaveCache();
 
-      // 1. Cargar memoria local primero (apertura instantánea garantizada)
       cargarDesdeCache(cacheKey);
 
       if (todosLosProductos.length > 0) {
@@ -129,7 +129,6 @@
           </div>`;
       }
 
-      // 2. Refrescar desde Sheets en segundo plano si hay internet
       if (navigator.onLine) {
         try {
           const response = await fetch(`${APPS_SCRIPT_URL}?competidor=${encodeURIComponent(competidor)}&_t=${Date.now()}`);
@@ -138,7 +137,7 @@
             if (Array.isArray(datosNuevos) && datosNuevos.length > 0) {
               todosLosProductos = datosNuevos;
               localStorage.setItem(cacheKey, JSON.stringify(todosLosProductos));
-              
+
               aplicarPendientesLocalesAData();
               generarBotonesCategorias();
               actualizarContadores();
@@ -186,7 +185,6 @@
         timestamp: Date.now()
       };
 
-      // 1. Actualizar memoria del teléfono
       const productoLocal = todosLosProductos.find(p => p.codigo === codigo);
       if (productoLocal) {
         productoLocal.chequeado = (precio !== "" || marca.trim().toLowerCase() === "no aplica");
@@ -197,10 +195,8 @@
         productoLocal.pendienteSubida = true;
       }
 
-      // 2. Guardar en caché local
       localStorage.setItem(obtenerClaveCache(), JSON.stringify(todosLosProductos));
 
-      // 3. Añadir a cola de pendientes
       const pendientesKey = obtenerClavePendientes();
       let pendientes = JSON.parse(localStorage.getItem(pendientesKey) || "[]");
       pendientes = pendientes.filter(item => item.codigo !== codigo);
@@ -210,15 +206,13 @@
       actualizarContadores();
       actualizarBadgePendientes();
       aplicarFiltros();
-      
-      // Rehabilitar botón brevemente para permitir nuevas ediciones locales si lo desea
+
       setTimeout(() => {
         btnGuardar.disabled = false;
         btnGuardar.textContent = "Actualizar";
       }, 1000);
     }
 
-    // BOTÓN DE SINCRONIZACIÓN MANUAL (El usuario decide cuándo sube)
     async function sincronizarDatosManualmente() {
       if (!navigator.onLine) {
         alert("⚠️ Estás sin conexión a internet. Conéctate a una red para poder sincronizar los datos con Google Sheets.");
@@ -241,25 +235,24 @@
 
       for (let i = 0; i < pendientes.length; i++) {
         const item = pendientes[i];
-        
-        const formData = new FormData();
-        formData.append("codigo", item.codigo || "");
-        formData.append("relacion", item.relacion || "");
-        formData.append("marca", item.marca || "");
-        formData.append("precio", item.precio || "");
-        formData.append("formaPago", item.formaPago || item.pago || "");
-        formData.append("pago", item.formaPago || item.pago || "");
-        formData.append("competidor", item.competidor || "");
-        formData.append("timestamp", item.timestamp || Date.now());
+
+        const params = new URLSearchParams();
+        params.append("codigo", item.codigo || "");
+        params.append("relacion", item.relacion || "");
+        params.append("marca", item.marca || "");
+        params.append("precio", item.precio || "");
+        params.append("formaPago", item.formaPago || item.pago || "");
+        params.append("pago", item.formaPago || item.pago || "");
+        params.append("competidor", item.competidor || "");
+        params.append("timestamp", item.timestamp || Date.now());
 
         try {
           await fetch(APPS_SCRIPT_URL, {
             method: "POST",
             mode: "no-cors",
-            body: formData
+            body: params
           });
 
-          // Quitamos el ítem de la cola local de pendientes
           pendientes = pendientes.filter(p => p.codigo !== item.codigo);
           localStorage.setItem(pendientesKey, JSON.stringify(pendientes));
 
@@ -282,8 +275,7 @@
       actualizarBadgePendientes();
 
       alert(`✅ Sincronización finalizada. Se enviaron ${subidosConExito} registros al Google Sheets.`);
-      
-      // Recargar datos frescos del servidor
+
       cargarDatos();
     }
 
@@ -308,7 +300,7 @@
       const pendientesKey = obtenerClavePendientes();
       const pendientes = JSON.parse(localStorage.getItem(pendientesKey) || "[]");
       const badge = document.getElementById("pendingBadge");
-      
+
       if (!badge) return;
 
       if (pendientes.length > 0) {
@@ -331,7 +323,7 @@
 
     function filtrarPorEstado(estado) {
       estadoFiltroActual = estado;
-      
+
       document.getElementById("btn-estado-todos").className = `btn ${estado === 'todos' ? 'btn-primary' : 'btn-outline-primary'}`;
       document.getElementById("btn-estado-pendientes").className = `btn ${estado === 'pendientes' ? 'btn-warning text-dark fw-bold' : 'btn-outline-warning text-dark fw-semibold'}`;
       document.getElementById("btn-estado-chequeados").className = `btn ${estado === 'chequeados' ? 'btn-success fw-bold' : 'btn-outline-success fw-semibold'}`;
@@ -367,9 +359,9 @@
         const descProd = prod.descripcion || "";
 
         const coincideCat = categoriaActual === "Todas" || String(catProd) === String(categoriaActual);
-        const coincideText = String(codProd).toLowerCase().includes(query) || 
+        const coincideText = String(codProd).toLowerCase().includes(query) ||
                              String(descProd).toLowerCase().includes(query);
-        
+
         let coincideEstado = true;
         if (estadoFiltroActual === "pendientes") {
           coincideEstado = !prod.chequeado;
@@ -385,10 +377,10 @@
 
     function renderizarProductos() {
       const container = document.getElementById("productsContainer");
-      
+
       const elementoActivo = document.activeElement;
       if (elementoActivo && (elementoActivo.tagName === 'INPUT' || elementoActivo.tagName === 'SELECT') && elementoActivo.id !== 'searchInput') {
-        return; 
+        return;
       }
 
       container.innerHTML = "";
@@ -407,14 +399,14 @@
         const codigoProd = String(prod.codigo || "").trim();
         const descProd = prod.descripcion || "Sin descripción";
         const catProd = prod.categoria || "General";
-        
+
         const estadoClase = prod.chequeado ? "border-success bg-white" : "border-warning bg-white";
         const estadoTexto = prod.chequeado ? 'Chequeado' : 'Pendiente';
         const estadoBadgeClase = prod.chequeado ? 'bg-success' : 'bg-warning text-dark';
 
         const textoBoton = prod.chequeado ? (prod.pendienteSubida ? 'Guardado Local' : 'Actualizar') : 'Guardar';
         const claseBoton = prod.chequeado ? 'btn-outline-primary' : 'btn-success';
-        
+
         const pagoSheet = String(prod.formaPago || "").trim();
         const avisoPendiente = prod.pendienteSubida ? `<span class="badge bg-danger ms-1">Offline</span>` : '';
 
@@ -425,7 +417,7 @@
                 <span class="badge bg-dark mb-1">Item #${numeroReal}</span>
                 <img src="https://raw.githubusercontent.com/nahumteran0520-stack/Chequeo-de-Competencias/main/img./${codigoProd}.png" alt="Prod ${codigoProd}" class="img-fluid rounded border shadow-sm" style="max-height: 90px; object-fit: contain;" onerror="this.src='https://via.placeholder.com/80?text=Sin+Foto'">
               </div>
-              
+
               <div class="col-9 ps-3">
                 <div class="d-flex justify-content-between align-items-start mb-2">
                   <div>
@@ -474,7 +466,6 @@
       });
     }
 
-    // REGISTRO DEL SERVICE WORKER
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('sw.js')
         .then(() => console.log("Service Worker registrado con éxito"))
