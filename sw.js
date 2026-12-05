@@ -1,4 +1,4 @@
-const CACHE_NAME = 'chequeo-app-v2';
+const CACHE_NAME = 'chequeo-app-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -6,7 +6,6 @@ const ASSETS = [
   'https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css'
 ];
 
-// Instalación de la PWA y almacenamiento de recursos estáticos
 self.addEventListener('install', event => {
   self.skipWaiting();
   event.waitUntil(
@@ -16,7 +15,6 @@ self.addEventListener('install', event => {
   );
 });
 
-// Activación y limpieza de cachés viejas
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys().then(keys => {
@@ -27,18 +25,20 @@ self.addEventListener('activate', event => {
           }
         })
       );
-    })
+    }).then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
-// Manejo inteligente de peticiones de red
 self.addEventListener('fetch', event => {
   const url = event.request.url;
 
-  // Si la petición es hacia Google Apps Script (para leer o enviar datos)
+  // Ignorar métodos distintos a GET (como POST hacia Apps Script)
+  if (event.request.method !== 'GET') {
+    return;
+  }
+
+  // Google Apps Script: siempre red primero; si falla, devolvemos [] para que la app use localStorage
   if (url.includes('script.google.com')) {
-    // Intentamos ir a la red; si falla (offline), dejamos que la app use localStorage sin romper nada
     event.respondWith(
       fetch(event.request).catch(() => {
         return new Response(JSON.stringify([]), {
@@ -49,15 +49,35 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Para el resto de archivos (HTML, CSS, imágenes locales), buscamos en caché primero, si no hay vamos a la red
+  const esPaginaHtml = event.request.mode === 'navigate' ||
+    (event.request.headers.get('accept') || '').includes('text/html');
+
+  // HTML / navegación: Network First para tomar siempre el index.html nuevo de GitHub
+  if (esPaginaHtml) {
+    event.respondWith(
+      fetch(event.request)
+        .then(networkResponse => {
+          const copia = networkResponse.clone();
+          caches.open(CACHE_NAME).then(cache => cache.put(event.request, copia));
+          return networkResponse;
+        })
+        .catch(() => {
+          return caches.match(event.request).then(cached => cached || caches.match('./index.html'));
+        })
+    );
+    return;
+  }
+
+  // Otros recursos estáticos (CSS, manifest, imágenes): Cache First con respaldo en red
   event.respondWith(
     caches.match(event.request).then(cachedResponse => {
-      return cachedResponse || fetch(event.request).catch(() => {
-        // Si no hay red ni caché para una página, evitamos pantallas rotas
-        if (event.request.headers.get('accept').includes('text/html')) {
-          return caches.match('./index.html');
+      return cachedResponse || fetch(event.request).then(networkResponse => {
+        if (networkResponse && networkResponse.status === 200 && url.startsWith(self.location.origin)) {
+          const copia = networkResponse.clone();
+          caches.open(CACHE_NAME).then(cache => cache.put(event.request, copia));
         }
-      });
+        return networkResponse;
+      }).catch(() => undefined);
     })
   );
 });
