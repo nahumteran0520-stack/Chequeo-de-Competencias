@@ -6,18 +6,15 @@
   <title>Chequeo de Competencias</title>
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#0d6efd">
-  <!-- Bootstrap CSS -->
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
 </head>
 <body class="bg-light">
 
   <div class="container my-3">
-    <!-- Indicador de Estado de Conexión -->
     <div id="connectionStatus" class="alert alert-warning py-1 px-3 d-none mb-2 text-center small fw-semibold" role="alert">
       Modo Offline - Los cambios se guardan en el teléfono (Usa el botón de sincronizar al conectar).
     </div>
 
-    <!-- Selector de Competidor y Botón de Sincronización Manual Total -->
     <div class="row mb-3 align-items-center">
       <div class="col-6">
         <select id="competidorSelect" class="form-select form-select-lg fw-bold text-primary">
@@ -32,14 +29,12 @@
       </div>
     </div>
 
-    <!-- Buscador -->
     <div class="row mb-3">
       <div class="col-12">
         <input type="text" id="searchInput" class="form-control form-control-lg" placeholder="Buscar por código o descripción...">
       </div>
     </div>
 
-    <!-- Botones de Filtro por Estado con Contadores en Vivo -->
     <div class="row mb-3">
       <div class="col-12">
         <div class="btn-group w-100 shadow-sm" role="group">
@@ -56,12 +51,10 @@
       </div>
     </div>
 
-    <!-- Filtros de Categoría -->
     <div class="row mb-3">
       <div class="col-12 d-flex flex-wrap gap-1" id="categoryContainer"></div>
     </div>
 
-    <!-- Lista de Productos -->
     <div class="row" id="productsContainer">
       <div class="text-center my-5">
         <div class="spinner-border text-primary" role="status"></div>
@@ -87,9 +80,29 @@
       window.addEventListener('offline', actualizarEstadoRed);
       actualizarEstadoRed();
 
-      cargarDatos();
+      cargarDatos({ renderLista: true });
+
       document.getElementById("searchInput").addEventListener("input", aplicarFiltros);
-      document.getElementById("competidorSelect").addEventListener("change", cargarDatos);
+      document.getElementById("competidorSelect").addEventListener("change", () => {
+        categoriaActual = "Todas";
+        cargarDatos({ renderLista: true });
+      });
+
+      setInterval(() => {
+        const activo = document.activeElement;
+        const escribiendo = activo && (activo.tagName === "INPUT" || activo.tagName === "SELECT");
+        if (navigator.onLine && !escribiendo && !document.hidden) {
+          cargarDatos({ renderLista: false });
+        }
+      }, 60000);
+
+      document.addEventListener("visibilitychange", () => {
+        const activo = document.activeElement;
+        const escribiendo = activo && (activo.tagName === "INPUT" || activo.tagName === "SELECT");
+        if (!document.hidden && navigator.onLine && !escribiendo) {
+          cargarDatos({ renderLista: false });
+        }
+      });
     });
 
     function esRegistroChequeado(precio, marca, relacion) {
@@ -109,28 +122,56 @@
       actualizarBadgePendientes();
     }
 
-    function obtenerClaveCache() {
-      const competidor = document.getElementById("competidorSelect").value;
+    function obtenerClaveCache(competidorForzado) {
+      const competidor = competidorForzado || document.getElementById("competidorSelect").value;
       return `cache_productos_${competidor}`;
     }
 
-    function obtenerClavePendientes() {
-      const competidor = document.getElementById("competidorSelect").value;
+    function obtenerClavePendientes(competidorForzado) {
+      const competidor = competidorForzado || document.getElementById("competidorSelect").value;
       return `pendientes_subida_${competidor}`;
     }
 
-    async function cargarDatos() {
-      const competidor = document.getElementById("competidorSelect").value;
-      const cacheKey = obtenerClaveCache();
+    function obtenerClaveRecientes(competidorForzado) {
+      const competidor = competidorForzado || document.getElementById("competidorSelect").value;
+      return `chequeados_recientes_${competidor}`;
+    }
+
+    function guardarEnRecientes(competidor, registro) {
+      const key = obtenerClaveRecientes(competidor);
+      let recientes = {};
+      try {
+        recientes = JSON.parse(localStorage.getItem(key) || "{}");
+      } catch (e) {
+        recientes = {};
+      }
+      recientes[String(registro.codigo).trim()] = {
+        codigo: String(registro.codigo).trim(),
+        relacion: registro.relacion || "",
+        marca: registro.marca || "",
+        precio: registro.precio !== undefined ? registro.precio : "",
+        formaPago: registro.formaPago || registro.pago || "Dolar bcv",
+        chequeado: esRegistroChequeado(registro.precio, registro.marca, registro.relacion),
+        timestamp: registro.timestamp || Date.now()
+      };
+      localStorage.setItem(key, JSON.stringify(recientes));
+    }
+
+    async function cargarDatos(opciones = { renderLista: true }) {
+      const selectEl = document.getElementById("competidorSelect");
+      const competidor = selectEl.value;
+      const cacheKey = obtenerClaveCache(competidor);
 
       cargarDesdeCache(cacheKey);
 
       if (todosLosProductos.length > 0) {
-        aplicarPendientesLocalesAData();
-        generarBotonesCategorias();
+        aplicarEstadoLocalAData(competidor);
         actualizarContadores();
-        aplicarFiltros();
         actualizarBadgePendientes();
+        if (opciones.renderLista) {
+          generarBotonesCategorias();
+          aplicarFiltros();
+        }
       } else {
         document.getElementById("productsContainer").innerHTML = `
           <div class="text-center my-5">
@@ -144,15 +185,17 @@
           const response = await fetch(`${APPS_SCRIPT_URL}?competidor=${encodeURIComponent(competidor)}&_t=${Date.now()}`);
           if (response.ok) {
             const datosNuevos = await response.json();
-            if (Array.isArray(datosNuevos) && datosNuevos.length > 0) {
+            if (Array.isArray(datosNuevos) && datosNuevos.length > 0 && selectEl.value === competidor) {
               todosLosProductos = datosNuevos;
-              aplicarPendientesLocalesAData();
+              aplicarEstadoLocalAData(competidor);
               localStorage.setItem(cacheKey, JSON.stringify(todosLosProductos));
 
-              generarBotonesCategorias();
               actualizarContadores();
-              aplicarFiltros();
               actualizarBadgePendientes();
+              if (opciones.renderLista) {
+                generarBotonesCategorias();
+                aplicarFiltros();
+              }
             }
           }
         } catch (error) {
@@ -215,9 +258,10 @@
         productoLocal.pendienteSubida = true;
       }
 
-      localStorage.setItem(obtenerClaveCache(), JSON.stringify(todosLosProductos));
+      guardarEnRecientes(competidor, objetoRegistro);
+      localStorage.setItem(obtenerClaveCache(competidor), JSON.stringify(todosLosProductos));
 
-      const pendientesKey = obtenerClavePendientes();
+      const pendientesKey = obtenerClavePendientes(competidor);
       let pendientes = JSON.parse(localStorage.getItem(pendientesKey) || "[]");
       pendientes = pendientes.filter(item => String(item.codigo).trim() !== String(codigo).trim());
       pendientes.push(objetoRegistro);
@@ -238,7 +282,8 @@
     async function enviarPendientesSilencioso() {
       if (!navigator.onLine || enviandoSilencioso) return;
 
-      const pendientesKey = obtenerClavePendientes();
+      const competidor = document.getElementById("competidorSelect").value;
+      const pendientesKey = obtenerClavePendientes(competidor);
       let pendientes = JSON.parse(localStorage.getItem(pendientesKey) || "[]");
       if (pendientes.length === 0) return;
 
@@ -255,7 +300,7 @@
         params.append("precio", item.precio || "");
         params.append("formaPago", item.formaPago || item.pago || "");
         params.append("pago", item.formaPago || item.pago || "");
-        params.append("competidor", item.competidor || "");
+        params.append("competidor", item.competidor || competidor);
         params.append("timestamp", item.timestamp || Date.now());
 
         try {
@@ -283,7 +328,7 @@
       enviandoSilencioso = false;
 
       if (huboSubida) {
-        localStorage.setItem(obtenerClaveCache(), JSON.stringify(todosLosProductos));
+        localStorage.setItem(obtenerClaveCache(competidor), JSON.stringify(todosLosProductos));
         actualizarContadores();
         actualizarBadgePendientes();
         aplicarFiltros();
@@ -296,11 +341,13 @@
         return;
       }
 
-      const pendientesKey = obtenerClavePendientes();
+      const competidor = document.getElementById("competidorSelect").value;
+      const pendientesKey = obtenerClavePendientes(competidor);
       let pendientes = JSON.parse(localStorage.getItem(pendientesKey) || "[]");
 
       if (pendientes.length === 0) {
-        alert("✔️ No hay cambios pendientes por subir. Todo está sincronizado.");
+        await cargarDatos({ renderLista: true });
+        alert("✔️ Datos actualizados con Google Sheets.");
         return;
       }
 
@@ -320,7 +367,7 @@
         params.append("precio", item.precio || "");
         params.append("formaPago", item.formaPago || item.pago || "");
         params.append("pago", item.formaPago || item.pago || "");
-        params.append("competidor", item.competidor || "");
+        params.append("competidor", item.competidor || competidor);
         params.append("timestamp", item.timestamp || Date.now());
 
         try {
@@ -346,7 +393,7 @@
         }
       }
 
-      localStorage.setItem(obtenerClaveCache(), JSON.stringify(todosLosProductos));
+      localStorage.setItem(obtenerClaveCache(competidor), JSON.stringify(todosLosProductos));
       actualizarContadores();
       actualizarBadgePendientes();
       aplicarFiltros();
@@ -357,15 +404,37 @@
 
       alert(`✅ Sincronización finalizada. Se enviaron ${subidosConExito} registros al Google Sheets.`);
 
-      cargarDatos();
+      await cargarDatos({ renderLista: true });
     }
 
-    function aplicarPendientesLocalesAData() {
-      const pendientesKey = obtenerClavePendientes();
+    function aplicarEstadoLocalAData(competidor) {
+      const pendientesKey = obtenerClavePendientes(competidor);
       const pendientes = JSON.parse(localStorage.getItem(pendientesKey) || "[]");
 
+      let recientes = {};
+      try {
+        recientes = JSON.parse(localStorage.getItem(obtenerClaveRecientes(competidor)) || "{}");
+      } catch (e) {
+        recientes = {};
+      }
+
       todosLosProductos.forEach(prod => {
-        prod.chequeado = esRegistroChequeado(prod.precio, prod.marca, prod.relacion);
+        const cod = String(prod.codigo).trim();
+        const serverChequeado = esRegistroChequeado(prod.precio, prod.marca, prod.relacion);
+        const rec = recientes[cod];
+
+        if (!serverChequeado && rec && rec.chequeado) {
+          prod.relacion = rec.relacion || prod.relacion || "";
+          prod.marca = rec.marca || prod.marca || "";
+          prod.precio = (rec.precio !== undefined && rec.precio !== "") ? rec.precio : (prod.precio || "");
+          prod.formaPago = rec.formaPago || prod.formaPago || "Dolar bcv";
+          prod.chequeado = true;
+        } else {
+          prod.chequeado = serverChequeado;
+          if (serverChequeado && rec) {
+            delete recientes[cod];
+          }
+        }
       });
 
       pendientes.forEach(item => {
@@ -379,6 +448,8 @@
           prod.pendienteSubida = true;
         }
       });
+
+      localStorage.setItem(obtenerClaveRecientes(competidor), JSON.stringify(recientes));
     }
 
     function actualizarBadgePendientes() {
