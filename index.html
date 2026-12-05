@@ -80,7 +80,10 @@
     let enviandoSilencioso = false;
 
     document.addEventListener("DOMContentLoaded", () => {
-      window.addEventListener('online', actualizarEstadoRed);
+      window.addEventListener('online', () => {
+        actualizarEstadoRed();
+        enviarPendientesSilencioso();
+      });
       window.addEventListener('offline', actualizarEstadoRed);
       actualizarEstadoRed();
 
@@ -88,6 +91,13 @@
       document.getElementById("searchInput").addEventListener("input", aplicarFiltros);
       document.getElementById("competidorSelect").addEventListener("change", cargarDatos);
     });
+
+    function esRegistroChequeado(precio, marca, relacion) {
+      const tienePrecio = precio !== "" && precio !== null && precio !== undefined && String(precio).trim() !== "";
+      const tieneMarca = String(marca || "").trim() !== "";
+      const tieneRelacion = String(relacion || "").trim() !== "";
+      return tienePrecio || tieneMarca || tieneRelacion;
+    }
 
     function actualizarEstadoRed() {
       const banner = document.getElementById("connectionStatus");
@@ -136,16 +146,17 @@
             const datosNuevos = await response.json();
             if (Array.isArray(datosNuevos) && datosNuevos.length > 0) {
               todosLosProductos = datosNuevos;
+              aplicarPendientesLocalesAData();
               localStorage.setItem(cacheKey, JSON.stringify(todosLosProductos));
 
-              aplicarPendientesLocalesAData();
               generarBotonesCategorias();
               actualizarContadores();
               aplicarFiltros();
+              actualizarBadgePendientes();
             }
           }
         } catch (error) {
-          console.warn("Uso de datos locales por falta de conexión:", error);
+          console.warn("Uso de datos locales por falta de conexión o demora:", error);
         }
       }
     }
@@ -164,18 +175,27 @@
     }
 
     function guardarChequeo(codigo) {
-      const relacion = document.getElementById(`relacion_${codigo}`).value;
-      const marca = document.getElementById(`marca_${codigo}`).value;
-      const precio = document.getElementById(`precio_${codigo}`).value;
-      const formaPago = document.getElementById(`pago_${codigo}`).value;
-      const competidor = document.getElementById("competidorSelect").value;
+      const relacionEl = document.getElementById(`relacion_${codigo}`);
+      const marcaEl = document.getElementById(`marca_${codigo}`);
+      const precioEl = document.getElementById(`precio_${codigo}`);
+      const pagoEl = document.getElementById(`pago_${codigo}`);
       const btnGuardar = document.getElementById(`btn_guardar_${codigo}`);
 
-      btnGuardar.disabled = true;
-      btnGuardar.textContent = "Guardado Local";
+      if (!relacionEl || !marcaEl || !precioEl || !pagoEl) return;
+
+      const relacion = relacionEl.value.trim();
+      const marca = marcaEl.value.trim();
+      const precio = precioEl.value.trim();
+      const formaPago = pagoEl.value.trim();
+      const competidor = document.getElementById("competidorSelect").value;
+
+      if (btnGuardar) {
+        btnGuardar.disabled = true;
+        btnGuardar.textContent = "Guardando...";
+      }
 
       const objetoRegistro = {
-        codigo: codigo,
+        codigo: String(codigo).trim(),
         relacion: relacion,
         marca: marca,
         precio: precio,
@@ -185,9 +205,9 @@
         timestamp: Date.now()
       };
 
-      const productoLocal = todosLosProductos.find(p => p.codigo === codigo);
+      const productoLocal = todosLosProductos.find(p => String(p.codigo).trim() === String(codigo).trim());
       if (productoLocal) {
-        productoLocal.chequeado = (precio !== "" || marca.trim().toLowerCase() === "no aplica");
+        productoLocal.chequeado = esRegistroChequeado(precio, marca, relacion);
         productoLocal.relacion = relacion;
         productoLocal.marca = marca;
         productoLocal.precio = precio;
@@ -199,7 +219,7 @@
 
       const pendientesKey = obtenerClavePendientes();
       let pendientes = JSON.parse(localStorage.getItem(pendientesKey) || "[]");
-      pendientes = pendientes.filter(item => item.codigo !== codigo);
+      pendientes = pendientes.filter(item => String(item.codigo).trim() !== String(codigo).trim());
       pendientes.push(objetoRegistro);
       localStorage.setItem(pendientesKey, JSON.stringify(pendientes));
 
@@ -209,12 +229,10 @@
 
       if (navigator.onLine) {
         enviarPendientesSilencioso();
-      }
-
-      setTimeout(() => {
+      } else if (btnGuardar) {
         btnGuardar.disabled = false;
-        btnGuardar.textContent = "Actualizar";
-      }, 1000);
+        btnGuardar.textContent = "Guardar";
+      }
     }
 
     async function enviarPendientesSilencioso() {
@@ -247,11 +265,14 @@
             body: params
           });
 
-          pendientes = pendientes.filter(p => p.codigo !== item.codigo);
+          pendientes = pendientes.filter(p => String(p.codigo).trim() !== String(item.codigo).trim());
           localStorage.setItem(pendientesKey, JSON.stringify(pendientes));
 
-          const prod = todosLosProductos.find(p => p.codigo === item.codigo);
-          if (prod) prod.pendienteSubida = false;
+          const prod = todosLosProductos.find(p => String(p.codigo).trim() === String(item.codigo).trim());
+          if (prod) {
+            prod.pendienteSubida = false;
+            prod.chequeado = esRegistroChequeado(prod.precio, prod.marca, prod.relacion);
+          }
           huboSubida = true;
         } catch (e) {
           console.warn("Pendiente retenido en local por fallo de red:", item.codigo, e);
@@ -259,13 +280,14 @@
         }
       }
 
+      enviandoSilencioso = false;
+
       if (huboSubida) {
         localStorage.setItem(obtenerClaveCache(), JSON.stringify(todosLosProductos));
+        actualizarContadores();
         actualizarBadgePendientes();
         aplicarFiltros();
       }
-
-      enviandoSilencioso = false;
     }
 
     async function sincronizarDatosManualmente() {
@@ -308,11 +330,14 @@
             body: params
           });
 
-          pendientes = pendientes.filter(p => p.codigo !== item.codigo);
+          pendientes = pendientes.filter(p => String(p.codigo).trim() !== String(item.codigo).trim());
           localStorage.setItem(pendientesKey, JSON.stringify(pendientes));
 
-          const prod = todosLosProductos.find(p => p.codigo === item.codigo);
-          if (prod) prod.pendienteSubida = false;
+          const prod = todosLosProductos.find(p => String(p.codigo).trim() === String(item.codigo).trim());
+          if (prod) {
+            prod.pendienteSubida = false;
+            prod.chequeado = esRegistroChequeado(prod.precio, prod.marca, prod.relacion);
+          }
           subidosConExito++;
 
         } catch (e) {
@@ -322,6 +347,7 @@
       }
 
       localStorage.setItem(obtenerClaveCache(), JSON.stringify(todosLosProductos));
+      actualizarContadores();
       actualizarBadgePendientes();
       aplicarFiltros();
 
@@ -338,14 +364,18 @@
       const pendientesKey = obtenerClavePendientes();
       const pendientes = JSON.parse(localStorage.getItem(pendientesKey) || "[]");
 
+      todosLosProductos.forEach(prod => {
+        prod.chequeado = esRegistroChequeado(prod.precio, prod.marca, prod.relacion);
+      });
+
       pendientes.forEach(item => {
-        const prod = todosLosProductos.find(p => p.codigo === item.codigo);
+        const prod = todosLosProductos.find(p => String(p.codigo).trim() === String(item.codigo).trim());
         if (prod) {
-          prod.chequeado = (item.precio !== "" || item.marca.trim().toLowerCase() === "no aplica");
           prod.relacion = item.relacion;
           prod.marca = item.marca;
           prod.precio = item.precio;
           prod.formaPago = item.formaPago;
+          prod.chequeado = esRegistroChequeado(item.precio, item.marca, item.relacion);
           prod.pendienteSubida = true;
         }
       });
@@ -368,8 +398,8 @@
 
     function actualizarContadores() {
       const total = todosLosProductos.length;
-      const chequeados = todosLosProductos.filter(p => p.chequeado).length;
-      const pendientes = total - chequeados;
+      const chequeados = todosLosProductos.filter(p => Boolean(p.chequeado)).length;
+      const pendientes = Math.max(0, total - chequeados);
 
       document.getElementById("count-todos").textContent = total;
       document.getElementById("count-pendientes").textContent = pendientes;
@@ -421,7 +451,7 @@
         if (estadoFiltroActual === "pendientes") {
           coincideEstado = !prod.chequeado;
         } else if (estadoFiltroActual === "chequeados") {
-          coincideEstado = prod.chequeado;
+          coincideEstado = Boolean(prod.chequeado);
         }
 
         return coincideCat && coincideText && coincideEstado;
@@ -446,7 +476,7 @@
       }
 
       productosFiltrados.forEach(prod => {
-        const numeroReal = todosLosProductos.findIndex(p => p.codigo === prod.codigo) + 1;
+        const numeroReal = todosLosProductos.findIndex(p => String(p.codigo).trim() === String(prod.codigo).trim()) + 1;
 
         const col = document.createElement("div");
         col.className = "col-12 mb-3";
@@ -455,12 +485,13 @@
         const descProd = prod.descripcion || "Sin descripción";
         const catProd = prod.categoria || "General";
 
-        const estadoClase = prod.chequeado ? "border-success bg-white" : "border-warning bg-white";
-        const estadoTexto = prod.chequeado ? 'Chequeado' : 'Pendiente';
-        const estadoBadgeClase = prod.chequeado ? 'bg-success' : 'bg-warning text-dark';
+        const estaChequeado = Boolean(prod.chequeado);
+        const estadoClase = estaChequeado ? "border-success bg-white" : "border-warning bg-white";
+        const estadoTexto = estaChequeado ? 'Chequeado' : 'Pendiente';
+        const estadoBadgeClase = estaChequeado ? 'bg-success' : 'bg-warning text-dark';
 
-        const textoBoton = prod.chequeado ? (prod.pendienteSubida ? 'Guardado Local' : 'Actualizar') : 'Guardar';
-        const claseBoton = prod.chequeado ? 'btn-outline-primary' : 'btn-success';
+        const textoBoton = estaChequeado ? (prod.pendienteSubida ? 'Guardado Local' : 'Actualizar') : 'Guardar';
+        const claseBoton = estaChequeado ? 'btn-outline-primary' : 'btn-success';
 
         const pagoSheet = String(prod.formaPago || "").trim();
         const avisoPendiente = prod.pendienteSubida ? `<span class="badge bg-danger ms-1">Offline</span>` : '';
@@ -470,7 +501,7 @@
             <div class="row g-0 align-items-center">
               <div class="col-3 text-center p-2">
                 <span class="badge bg-dark mb-1">Item #${numeroReal}</span>
-                <img src="https://raw.githubusercontent.com/nahumteran0520-stack/Chequeo-de-Competencias/main/img_dic/${codigoProd}.jpg" alt="Prod ${codigoProd}" class="img-fluid rounded border shadow-sm" style="max-height: 90px; object-fit: contain;" onerror="this.src='https://via.placeholder.com/80?text=Sin+Foto'">
+                <img src="https://raw.githubusercontent.com/nahumteran0520-stack/Chequeo-de-Competencias/main/img_dic/${codigoProd}.jpg" alt="Prod ${codigoProd}" loading="lazy" class="img-fluid rounded border shadow-sm" style="max-height: 90px; object-fit: contain;" onerror="this.src='https://via.placeholder.com/80?text=Sin+Foto'">
               </div>
 
               <div class="col-9 ps-3">
